@@ -119,6 +119,10 @@ class DroneLongTrajEnv(DFlexEnv):
 
 
         # Set up navigation goals
+        ################## 
+        # 人工指定waypoint
+        # 四个点
+        ##################
         if self.map_name == 'gate_mid':
             self.reward_wp = torch.tensor([
                                         [5.8, -0.1, 1.6],
@@ -132,10 +136,15 @@ class DroneLongTrajEnv(DFlexEnv):
             traj_wp = self.reward_wp + self.point_could_origin_offset[0].repeat((self.reward_wp.shape[0],1))
             traj_start = torch.tensor([[-6.0, 0, 1.4]], device=self.device)
             traj_dest = torch.tensor([[7.0, -2.0, 1.4]], device=self.device)
+
+            # 在utils/traj_planner_global.py中，利用了astar进行了规划
             self.ref_traj = self.traj_planner.plan_trajectories(traj_start, traj_dest, [traj_wp])
+
             if self.ref_traj is None or len(self.ref_traj) == 0 or self.ref_traj[0] is None:
                 raise RuntimeError(f"Path planning returned None for map '{self.map_name}': start or dest is likely inside occupied space. Run tools/validate_scene.py to check coordinates before training.")
             self.ref_traj = torch.tensor(self.ref_traj[0], device = self.device)
+            
+            # WP4 设置成了 self.target，作为后续参考目标选择的备用目标
             self.target = self.reward_wp[-1].repeat((self.num_envs,1))
             self.target_xy = self.reward_wp[-1, 0:2].repeat((self.num_envs,1))
 
@@ -597,6 +606,8 @@ class DroneLongTrajEnv(DFlexEnv):
         # Get visual feature with CNN
         resize = nn.AdaptiveAvgPool2d((224, 224))
         visual_tensor = resize(visual_tensor).to(self.device)
+        # 在__init__中初始化的 self.visual_net = VisualPerceptionNet
+        # 即squeezeNet
         self.visual_info = self.visual_net(visual_tensor).detach()
 
 
@@ -639,6 +650,9 @@ class DroneLongTrajEnv(DFlexEnv):
             self.record_visualization_data(gs_pose, torso_pos, ang_vel, lin_vel, rpy_data)
 
         # Abalation variables
+        #############################
+        # 创建与输入张量形状、数据类型及设备相同的全零张量‌
+        #############################
         latent_abalation = torch.zeros_like(self.latent_vect)
 
         # adding noise
@@ -702,10 +716,14 @@ class DroneLongTrajEnv(DFlexEnv):
 
 
     def calculateReward(self):
+        # self.privilege_obs_buf所有行的0, 1, 2， 三列， 表示位置torso_pos
         torso_pos = self.privilege_obs_buf[:, 0:3]
+        drone_pos = torso_pos + self.point_could_origin_offset # in point cloud dimension
+
+        # self.obs_buf所有行的2, 3, 4, 5, 四列， 表示四元数torso_quat+torso_quat_noise
         torso_quat = self.obs_buf[:, 2:6] # (x,y,z,w)
         drone_rot = torso_quat # (x, y, z, w)
-        drone_pos = torso_pos + self.point_could_origin_offset # in point cloud dimension
+        
         drone_target = self.target + self.point_could_origin_offset
 
         # Survival reward
@@ -736,6 +754,9 @@ class DroneLongTrajEnv(DFlexEnv):
 
         # Navigation related rewards
         # close to waypoints
+        ######################
+        # Waypoint 奖励， factor：公式15的计算， 遍历所有航点
+        ######################
         wp_reward = torch.zeros(self.num_envs, device=self.device)
         for i, waypoint in enumerate(self.reward_wp):
             waypoint = waypoint.repeat((self.num_envs,1))
@@ -744,6 +765,9 @@ class DroneLongTrajEnv(DFlexEnv):
             wp_reward += factor * self.waypoint_strength
 
         # tracking reference trajectory
+        ######################
+        # 选择下一个参考目标点
+        ######################
         ref_x = self.privilege_obs_buf[:, 0] + self.point_could_origin_offset[0, 0]
         ref_traj_x = self.ref_traj[:, 0]
         diff = ref_traj_x.unsqueeze(0) - ref_x.unsqueeze(1)
@@ -760,10 +784,14 @@ class DroneLongTrajEnv(DFlexEnv):
         target_list[valid_indices] = targets
         target_list = target_list - self.point_could_origin_offset
 
+        ######################
+        # 原文中的公式16, 两个单位向量减，求一范数
+        # 就是想引导无人机朝着参考方向运动，而不是强制每个时刻都精确到某个位置
+        ######################
         desire_velo_norm = (target_list - self.privilege_obs_buf[:, 0:3]) / torch.clamp(torch.norm(target_list - self.privilege_obs_buf[:, 0:3], dim=1, keepdim=True), min=1e-6)
         curr_velo_norm = self.obs_buf[:, 14:17] / torch.clamp(torch.norm(self.obs_buf[:, 14:17], dim=1, keepdim=True), min=1e-2)
-        velo_dist = torch.norm(curr_velo_norm - desire_velo_norm, dim=1)
-        target_reward = velo_dist * self.target_factor
+        velo_dist = torch.norm(curr_velo_norm - desire_velo_norm, dim=1)  # 当无人机实际飞行方向与期望方向一致时，惩罚值为0
+        target_reward = velo_dist * self.target_factor   # 当前self.target_factor = -4.0
 
         # Obstacle avoidance reward
         obst_reward = torch.tensor([0.], requires_grad=True, device=self.device)

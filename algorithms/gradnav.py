@@ -41,7 +41,7 @@ class GradNav:
         # 输入参数cfg，即导入*.yaml
         # 对于drone_long_traj.yaml, env_fn就是DroneLongTrajEnv
         # 对应drone_long_traj.py中的class DroneLongTrajEnv(DFlexEnv):
-        env_fn = getattr(envs, cfg["params"]["diff_env"]["name"])
+        env_fn = getattr(envs, cfg["params"]["diff_env"]["name"])  # 就相当于env_fn = envs.DroneLongTrajEnv
         self.map_name = cfg["params"]["config"].get("map_name", 'gate_mid')
 
         seeding(cfg["params"]["general"]["seed"])
@@ -434,7 +434,7 @@ class GradNav:
         episode_length = torch.zeros(self.num_envs, dtype = int)
         episode_gamma = torch.ones(self.num_envs, dtype = torch.float32, device = self.device)
         episode_discounted_loss = torch.zeros(self.num_envs, dtype = torch.float32, device = self.device)
-        obs = self.env.reset()
+        obs = self.env.reset()  # DroneLongTrajEnv类中的方法reset()
         games_cnt = 0
 
         while games_cnt < num_games:

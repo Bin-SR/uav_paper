@@ -293,7 +293,7 @@ self.train_p_filter
 self.train_y_filter
 self.train_thrust_filter
 ```  
-四维输出就是roll、pitch、yaw 和 thrust, 输出也做了归一化处理：  
+**四维输出**就是roll、pitch、yaw 和 thrust, 输出也做了归一化处理：  
 ```
 actions = self.actor(obs, deterministic=deterministic)
 actions = torch.tanh(actions)
@@ -434,6 +434,11 @@ Pretrained CNN
      ↓ e_t
 CENet / Actor Net
 ```  
+原文中的论述：  
+Based on this, we finetuned a fully connected
+layer to downsample SqueezeNet’s raw output from 512
+to 24 dimensions to get the visual information embedding
+et ∈ R24
 它主要是提取图像汇总的特征，并且作者没有直接使用 SqueezeNet 的1000类别分类输出，  
 而是保留其卷积特征提取部分，然后添加全局平均池化和线性映射层  
 SqueezeNet的参数不参与训练，主干网络是冻结的，不参与梯度更新  
@@ -451,7 +456,243 @@ SqueezeNet的参数不参与训练，主干网络是冻结的，不参与梯度�
 #### 2.2.4 运行阶段：如何真正渲染RGB图像  
 在`envs/drone_long_traj.py`中的`def calculateObservations(self):`  
 调用实例化的对象`self.gs`中的方法`self.gs.render`， render的输入gs_pose：无人机渲染位姿  
-gs_pose.shape = [num_envs, 10]  
-num_envs：batch_size,  
-10维度，是pose的组成：gs_pose = torch.cat([gs_pos, torch.zeros([self.num_envs, 3], device = self.device), torso_quat])
-self.device是cuda0, GPU设备，torch.zeros创建一个形状为[self.num_envs, 3]的张量，所有元素初始化为0，并将其放置在self.device上。
+`gs_pose.shape = [num_envs, 10]`, 其中:  
+`num_envs：batch_size`,  
+10维度，是pose的组成：`gs_pose = torch.cat([gs_pos, torch.zeros([self.num_envs, 3], device = self.device), torso_quat])`  
+`self.device`是cuda0, GPU设备，torch.zeros创建一个形状为[self.num_envs, 3]的张量，所有元素初始化为0，并将其放置在`self.device`上。  
+
+#### 2.2.5 轨迹  
+在`envs/drone_long_traj.py`中的class DroneLongTrajEnv的初始化中，有设置waypoint  
+##### 指定waypoint
+```  
+# Set up navigation goals
+self.reward_wp = torch.tensor([
+                                [5.8, -0.1, 1.6],
+                                [7.6, 0.7, 1.3],
+                                [9.7, 1.5, 0.9],
+                                [11.8, 0, 1.5],
+                              ], device=self.device) # (x,y,z)
+```  
+这表示的就是，map_name为`gate_mid`的四个点
+| 航点 | X | Y | Z |
+|---|---:|---:|---:|
+| WP1 | 5.8 | -0.1 | 1.6 |
+| WP2 | 7.6 | 0.7 | 1.3 |
+| WP3 | 9.7 | 1.5 | 0.9 |
+| WP4 | 11.8 | 0 | 1.5 |  
+
+此外有两个偏移量, 具体参考源码：  
+```
+gs_origin_offset          = [-6, 0, 0]
+point_could_origin_offset = [-6, 0, 0]
+```  
+
+四个航点转换到点云地图坐标系wp + point_could_origin_offset：    
+| 航点 | 仿真坐标 | 点云地图坐标 |
+|---|---|---|
+| WP1 | (5.8, -0.1, 1.6) | (-0.2, -0.1, 1.6) |
+| WP2 | (7.6, 0.7, 1.3) | (1.6, 0.7, 1.3) |
+| WP3 | (9.7, 1.5, 0.9) | (3.7, 1.5, 0.9) |
+| WP4 | (11.8, 0, 1.5) | (5.8, 0, 1.5) |  
+
+两个端点：  
+```
+traj_start = torch.tensor([[-6.0, 0, 1.4]], device=self.device)
+traj_dest = torch.tensor([[7.0, -2.0, 1.4]], device=self.device)
+```  
+
+
+
+
+问题：为什么在drone_long_traj.py中，traj_start和traj_dest是直接传给self.traj_planner.plan_trajectories(traj_start, traj_dest, [traj_wp])，并没有把traj_start(-6, 0, 1.4)变成	(0, 0, 1.4)，就只说__init__中，两个偏移量只用到了point_could_origin_offset，gs_origin_offset在def calculateObservations(self):的gs_pos = torso_pos + self.gs_origin_offset，这里用到。
+此外，不管是起始点和终点是(-6, 0, 1.4)和(7, -2, 1.4)还是(0, 0, 1.4)和(13, -2, 1.4)，感觉和wp1和Wp4都不是很接近，这是为什么？这部分就是  3.1 如何选择下一个参考目标？相关代码如下：
+        ref_x = self.privilege_obs_buf[:, 0] + self.point_could_origin_offset[0, 0]
+        ref_traj_x = self.ref_traj[:, 0]
+        diff = ref_traj_x.unsqueeze(0) - ref_x.unsqueeze(1)
+        mask = diff > 0.5
+        diff_masked = torch.where(mask, diff, float('inf'))
+        min_diffs, min_indices = torch.min(diff_masked, dim=1)
+        no_valid_indices = torch.isinf(min_diffs)
+        target_list = torch.empty((self.num_envs, 3), device=self.device)
+        default_target = self.target[0] + self.point_could_origin_offset[0]
+        target_list[:] = default_target
+        valid_indices = ~no_valid_indices
+        selected_indices = min_indices[valid_indices]
+        targets = self.ref_traj[selected_indices]
+        target_list[valid_indices] = targets
+        target_list = target_list - self.point_could_origin_offset
+
+        desire_velo_norm = (target_list - self.privilege_obs_buf[:, 0:3]) / torch.clamp(torch.norm(target_list - self.privilege_obs_buf[:, 0:3], dim=1, keepdim=True), min=1e-6)
+        curr_velo_norm = self.obs_buf[:, 14:17] / torch.clamp(torch.norm(self.obs_buf[:, 14:17], dim=1, keepdim=True), min=1e-2)
+        velo_dist = torch.norm(curr_velo_norm - desire_velo_norm, dim=1)
+        target_reward = velo_dist * self.target_factor
+这段不是很理解，就是你说的如何选择下一个参考目标。我现在能看懂：计算参考轨迹跟踪的奖励，两个单位向量desire_velo_norm和curr_velo_norm，然后你给的公式\[
+d_v=
+\|\hat{\boldsymbol v}_t-\hat{\boldsymbol v}_{des}\|
+\]，应该对应的是原文中的公式16计算得到的r_traj吧，代码是：
+velo_dist = torch.norm(curr_velo_norm - desire_velo_norm, dim=1)
+target_reward = velo_dist * self.target_factor
+还有，在test的过程中的step5, 其中load模型，源码中的load函数使用：self.load(cfg['params']['general']['checkpoint'])， 为什么在yaml中没找到general和checkpoint，在train_gradnav.py中写的这段代码是做什么的？用的general    
+cfg_train["params"]["general"] = {}
+    for key in vargs.keys():
+        cfg_train["params"]["general"][key] = vargs[key]
+
+遗留问题：
+self.privilege_obs_buf作为critic的输入，在源码中的确是67维，那它是整个系统架构图中的Privileged obs. s_t吗？在原文中公式12说明s_t是43维，the privileged observation s_t ∈ R43 used by the value network also has access to body position p_t ∈ R3, depth prior d_t ∈ R24, 这里depth prior d_t是什么内容？
+
+self.obs_buf是actor的输入，在源码中为57维，在系统架构图中可以清晰的看出，Actor Net的输出包括，Current obs(o_t)16维, Hsitory observation(o_t^H)经过CENet得到z_t(是16维)， e_t也经过CENet得到新的e_t(24维)，总计56维，这里少一维，就是少的垂直速度
+
+
+##### 加载点云并创建路径规划器  
+在`envs/drone_long_traj.py`中import： `utils/traj_planner_global.py`和`utils/point_cloud_util.py`
+```
+self.point_cloud = ObstacleDistanceCalculator(...)  # 飞行过程中计算无人机与障碍物的距离
+self.traj_planner = TrajectoryPlanner(...)          # 初始化时生成全局参考路径, 利用astar得到路径self.ref_traj
+```
+
+##### 参考轨迹ref_traj引导无人机飞行  
+这里先对比一下普通无人机导航系统与GRaD-Nav  
+一般来说，普通无人机导航：某个规划算法(A*, ..)->轨迹跟踪控制器->控制指令  
+```
+A*规划路径
+     ↓
+轨迹跟踪控制器
+     ↓
+控制指令
+```  
+在GRaD-Nav中的流程为：从起点start, 经过四个WP，再到dest, **分段使用**A*  
+```
+A*规划路径
+     ↓
+计算导航奖励
+     ↓
+通过强化学习优化Actor
+     ↓
+Actor学习控制指令
+```  
+**选择下一个参考目标**  
+
+**参考轨迹跟踪奖励**  
+paper中的公式16, 计算r_traj的向量一范数, 先计算当前无人机速度与期望速度的单位向量  
+源码实现在`envs/drone_long_traj.py`的`def calculateReward(self):`中
+作者是想引导无人机朝参考方向运动，而非强制每个时刻都精确到达某个位置  
+当无人机实际飞行方向与期望方向一致时，惩罚值为0  
+
+**waypoint奖励**  
+paper中的公式15, 计算r_wp  
+源码实现在`envs/drone_long_traj.py`的`def calculateReward(self):`中
+源码遍历四个人工设置的航点，计算各个航点对应的奖励，再求和
+
+#### 2.2.6 pipeline流程走一遍  
+GRaD-Nav 学习的是特定导航任务类别下的视觉控制能力，并不是一个能够接收任意用户目的地指令的通用导航系统  
+1. `examples/train_gradnav.py`训练文件，获取终端参数  
+eg.以测试为例    
+```
+TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1 \
+python examples/train_gradnav.py \
+    --cfg examples/cfg/gradnav/drone_long_traj.yaml \
+    --checkpoint examples/logs/DroneLongTraj/gradnav/gate_mid/11-25-2026-14-21-56/best_policy.pt \
+    --play \
+    --render
+```  
+2. 解析YAML文件，读取相关参数：如`name: DroneLongTrajEnv`等  
+3. 创建GradNav对象：`traj_optimizer = gradnav.GradNav(cfg_train)`，即转到`algorithms/gradnav.py`    
+4. 在class类中的__init__()中，通过环境名查找Python类： `env_fn = getattr(envs, cfg["params"]["diff_env"]["name"])`  
+等价于`env_fn = envs.DroneLongTrajEnv`, 再转到`envs/drone_long_traj.py`的__init__()进行环境的初始化工作， 如下表内容  
+
+| 初始化内容 | 创建对象或数据 |
+|---|---|
+| 仿真参数 | 质量、惯量、推力、控制延迟 |
+| 3DGS场景 | `self.gs` |
+| 无人机动力学 | `self.quad_dynamics` |
+| 坐标系转换 | 两个原点偏移量 |
+| 点云障碍物检测 | `self.point_cloud` |
+| 全局路径规划器 | `self.traj_planner` |
+| 人工航点 | `self.reward_wp` |
+| A*参考路径 | `self.ref_traj` |
+| 导航奖励参数 | 各项奖励权重 |
+| 视觉特征网络(Pretrained_CNN) | `self.visual_net` |
+| 历史观测缓冲区(CENet: VAE) | `self.obs_hist_buf` |  
+在`envs/drone_long_traj.py`的__init__()中，`self.init_sim()`，初始化了仿真 
+
+5. 加载assets中的数据，包括gs_data和point_cloud  
+环境加载3DGS场景，`envs/drone_long_traj.py`中的`get_gs()`来自utils/gs_local.py, 用于渲染，  
+每次无人机位姿发生变化后，通过`self.gs.render(gs_pose)`获得新视角的RGB和Depth  
+
+6. 加载训练好的导航模型  
+```
+GradNav.play()
+    ↓
+GradNav.load()
+    ↓
+GradNav.run()
+    ↓
+GradNav.evaluate_policy()
+```  
+其中 load() 恢复 checkpoint 中保存的 Actor、Critic、Target Critic、VAE、观测归一化器和视觉网络。  
+随后 evaluate_policy() 调用环境的 reset()，获得初始观测。  
+需要强调，`evaluate_policy()` 使用了 @torch.no_grad()，所以测试过程中不会计算策略参数的反向传播梯度。  
+
+7. `reset()`中，获得无人机初始状态  
+
+| 变量 | 维度 | 内容 |
+|---|---|---|
+| `state_joint_q` | 7 | 三维位置、姿态四元数 |
+| `state_joint_qd` | 6 | 角速度、线速度 |
+| `state_joint_qdd` | 6 | 角加速度、线加速度 |
+| `actions` | 4 | 当前控制指令 |
+| `prev_actions` | 4 | 上一次控制指令 |
+| `latent_vect` | 24 | CENet潜在特征 |  
+
+8. 根据无人机位姿渲染 RGB 和 Depth， 在`envs/drone_long_traj.py`中的`calculateObservations()`
+获取位置与姿态，经过地图原点偏移以及坐标轴变化，得到3DGS模块需要的位姿向量`gs_pose: [Bitch_size, 10]`  
+再进入`gs.render()`，根据位姿设置虚拟相机，调用 Nerfstudio 渲染接口  
+返回值即`depth_list, rgb_img`  
+
+9. SqueezeNet 提取视觉信息  
+在`envs/drone_long_traj.py`和`models/squeeze_net.py`,   
+使用`self.process_GS_data(depth_list, rgb_img)`,对RGB数据进行处理, 得到24维度视觉特征e_t  
+depth信息的处理，没看懂？？？？从系统架构和源码中看，depth_list在process_GS_data中处理后，直接放到`self.privilege_obs_buf`中  
+
+10. CENet 处理历史观测
+```
+过去5步观测
+      ↓
+285维历史信息
+      ↓
+VAE Encoder
+      ↓
+24维潜在变量 z_t
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
