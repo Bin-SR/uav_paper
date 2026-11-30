@@ -553,6 +553,8 @@ self.privilege_obs_buf作为critic的输入，在源码中的确是67维，那�
 
 self.obs_buf是actor的输入，在源码中为57维，在系统架构图中可以清晰的看出，Actor Net的输出包括，Current obs(o_t)16维, Hsitory observation(o_t^H)经过CENet得到z_t(是16维)， e_t也经过CENet得到新的e_t(24维)，总计56维，这里少一维，就是少的垂直速度
 
+self.obs_buf和self.privilege_obs_buf是在calculateObservations()中进行整合的，我能看到在compute_actor_loss()中有obs, privilege_obs = self.env.initialize_trajectory()，initialize_trajectory()中调用了calculateObservations()，从而获取obs和privilege_obs, 之后obs就输入给了actor, 但是privilege_obs没有立马用，而是在循环中一次添加到self.privilege_obs_buf，直到计算dataset时输入给了CriticDataset():
+dataset = CriticDataset(self.batch_size, self.privilege_obs_buf, self.target_values, drop_last = False),那也就是说critic的输入不只是self.privilege_obs_buf，而是dataset。那么dataset是做什么的？
 
 ##### 加载点云并创建路径规划器  
 在`envs/drone_long_traj.py`中import： `utils/traj_planner_global.py`和`utils/point_cloud_util.py`
