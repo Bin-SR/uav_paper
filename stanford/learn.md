@@ -505,6 +505,7 @@ traj_dest = torch.tensor([[7.0, -2.0, 1.4]], device=self.device)
 
 
 问题：为什么在drone_long_traj.py中，traj_start和traj_dest是直接传给self.traj_planner.plan_trajectories(traj_start, traj_dest, [traj_wp])，并没有把traj_start(-6, 0, 1.4)变成	(0, 0, 1.4)，就只说__init__中，两个偏移量只用到了point_could_origin_offset，gs_origin_offset在def calculateObservations(self):的gs_pos = torso_pos + self.gs_origin_offset，这里用到。
+
 此外，不管是起始点和终点是(-6, 0, 1.4)和(7, -2, 1.4)还是(0, 0, 1.4)和(13, -2, 1.4)，感觉和wp1和Wp4都不是很接近，这是为什么？这部分就是  3.1 如何选择下一个参考目标？相关代码如下：
         ref_x = self.privilege_obs_buf[:, 0] + self.point_could_origin_offset[0, 0]
         ref_traj_x = self.ref_traj[:, 0]
@@ -532,10 +533,20 @@ d_v=
 \]，应该对应的是原文中的公式16计算得到的r_traj吧，代码是：
 velo_dist = torch.norm(curr_velo_norm - desire_velo_norm, dim=1)
 target_reward = velo_dist * self.target_factor
+
 还有，在test的过程中的step5, 其中load模型，源码中的load函数使用：self.load(cfg['params']['general']['checkpoint'])， 为什么在yaml中没找到general和checkpoint，在train_gradnav.py中写的这段代码是做什么的？用的general    
 cfg_train["params"]["general"] = {}
     for key in vargs.keys():
         cfg_train["params"]["general"][key] = vargs[key]
+self.process_GS_data(depth_list, rgb_img)中对depth_list的处理没看明白，另外，这个depth的张量形状，是和rgb_img是相同大小的吗？size是(b, h, w, 1)
+
+env.step()中进行的运动学计算，在test和train中都要用到。对应代码和文件是self.quad_dynamics.run_simulation()，在envs/assets/quadrotor_dynamics_advanced.py，这个过程中是要完成哪些部分？s_t+1=f(a_t, s_t), 还有对a_t和s_t的两个偏导吗？
+
+训练的过程中，关于self.target_critic = copy.deepcopy(self.critic)， 后来在def compute_actor_loss中用self.target_critic, 这个target_critic是做什么的？
+
+更新 Critic前，有一个dataset是做什么的？dataset = CriticDataset(self.batch_size, self.privilege_obs_buf, self.target_values, drop_last = False)
+
+
 
 遗留问题：
 self.privilege_obs_buf作为critic的输入，在源码中的确是67维，那它是整个系统架构图中的Privileged obs. s_t吗？在原文中公式12说明s_t是43维，the privileged observation s_t ∈ R43 used by the value network also has access to body position p_t ∈ R3, depth prior d_t ∈ R24, 这里depth prior d_t是什么内容？
@@ -583,7 +594,7 @@ paper中的公式15, 计算r_wp
 源码实现在`envs/drone_long_traj.py`的`def calculateReward(self):`中
 源码遍历四个人工设置的航点，计算各个航点对应的奖励，再求和
 
-#### 2.2.6 pipeline流程走一遍  
+#### 2.2.6 test测试的pipeline流程走一遍  
 GRaD-Nav 学习的是特定导航任务类别下的视觉控制能力，并不是一个能够接收任意用户目的地指令的通用导航系统  
 1. `examples/train_gradnav.py`训练文件，获取终端参数  
 eg.以测试为例    
@@ -703,6 +714,29 @@ self.calculateReward() # Update reward
 `def evaluate_policy()`中通过`while games_cnt < num_games: `判断  
 其中在`drone_long_traj.yaml`中`num_games=1`  
 如果没有达到终止条件，则应该要回到`5. 加载assets中的数据`, 无人机运动后有了新的RGB 和 Depth, 再重新渲染
+
+
+#### 2.2.7 train的大致流程与框架  
+先进入`algorithms/gradnav.py`的`GradNav.train()`, 进入主循环:  
+`for epoch in range(self.max_epochs):`  
+##### 学习率  
+采用 cosine 调度， 训练后期，网络参数的更新幅度总体会降低
+
+##### 训练actor  
+初始化短时域计算图, 在`def actor_closure():`的`compute_actor_loss()`函数中
+使用到的方法是：SHAC（Short-Horizon Actor-Critic), 短时域优化，计算 Actor loss  
+在`compute_actor_loss()`中调用到`compute_vae_loss`来计算VAE loss    
+`recons_loss, kld_loss, vae_loss_grad = self.compute_vae_loss(obs, vel_obs, history_obs, done)`  
+
+##### 更新VAE  
+在`def actor_closure():`的最后，`self.vae_update(vae_loss)`更新VAE
+
+##### 更新Critic  
+dataset是做什么的？
+
+
+
+
 
 ```
 TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1 \

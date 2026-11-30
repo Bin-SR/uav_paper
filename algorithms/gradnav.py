@@ -274,7 +274,7 @@ class GradNav:
         # Actor 根据观测产生动作。
         # 对动作执行 Tanh 和低通滤波。
         # VAE 产生上下文潜在向量。
-        # 调用 env.step() 更新无人机状态。
+        # 调用 env.step() 更新无人机状态。 在step中完成动力学计算对s_t+1 分别对对 a_t 和 s_t 求偏导
         # 渲染并处理下一步视觉观测。
         # 计算导航奖励。
         # 记录终止信息与 Target Critic 预测值。
@@ -343,6 +343,9 @@ class GradNav:
 
             self.episode_length += 1
             done_env_ids = done.nonzero(as_tuple = False).squeeze(-1)
+            #######################
+            # Target Critic 相当于对32步之后的未来奖励进行估计
+            #######################
             next_values[i + 1] = self.target_critic(privilege_obs).squeeze(-1)
 
             for id in done_env_ids:
@@ -573,6 +576,9 @@ class GradNav:
             actor_loss, vae_loss = self.compute_actor_loss()
             self.time_report.end_timer("forward simulation")
 
+            ########################
+            # 利用自动微分优化 Actor
+            ########################
             self.time_report.start_timer("backward simulation")
             actor_loss.backward()
             self.time_report.end_timer("backward simulation")

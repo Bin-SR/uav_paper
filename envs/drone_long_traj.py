@@ -615,8 +615,10 @@ class DroneLongTrajEnv(DFlexEnv):
         # Get visual feature with CNN
         resize = nn.AdaptiveAvgPool2d((224, 224))
         visual_tensor = resize(visual_tensor).to(self.device)
+        ####################
         # 在__init__中初始化的 self.visual_net = VisualPerceptionNet
         # 即squeezeNet
+        ####################
         self.visual_info = self.visual_net(visual_tensor).detach()
 
 
