@@ -254,6 +254,10 @@ class GradNav:
                 ret_var = self.ret_rms.var.clone()
 
         # initialize trajectory to cut off gradients between episodes.
+        ######################
+        # drone_long_traj.py中class DroneLongTrajEnv(DFlexEnv):的方法
+        # def initialize_trajectory(self):，函数中计算了一次obs
+        #####################
         obs, privilege_obs = self.env.initialize_trajectory()
         if self.obs_rms is not None:
             # update obs rms
@@ -263,6 +267,19 @@ class GradNav:
             # normalize the current obs
             obs = obs_rms.normalize(obs)
             privilege_obs = privilege_obs_rms.normalize(privilege_obs)
+
+        ##########################
+        # drone_long_traj.yaml中steps_num=32，以下9个步骤循环32次
+        # 保存当前用于训练的观测。
+        # Actor 根据观测产生动作。
+        # 对动作执行 Tanh 和低通滤波。
+        # VAE 产生上下文潜在向量。
+        # 调用 env.step() 更新无人机状态。
+        # 渲染并处理下一步视觉观测。
+        # 计算导航奖励。
+        # 记录终止信息与 Target Critic 预测值。
+        # 累积 Actor 和 VAE 的优化损失。
+        ##########################
         for i in range(self.steps_num):
             # collect data for critic training
             with torch.no_grad():
@@ -444,14 +461,22 @@ class GradNav:
 
             if self.eval_LPF:
                 # Add LPF
+                ###########################
+                # actor的输入obs，就是current obs: o_t
+                # 这个o_t中包含了RGB数据经过SqueezeNet处理后的e_t
+                ###########################
                 actions = self.actor(obs, deterministic=deterministic)
                 actions = torch.tanh(actions)
+
                 # Apply the LPF
                 actions[:, 0] = self.eval_r_filter.filter(actions[:, 0])
                 actions[:, 1] = self.eval_p_filter.filter(actions[:, 1])
                 actions[:, 2] = self.eval_y_filter.filter(actions[:, 2])
                 actions[:, 3] = self.eval_thrust_filter.filter(actions[:, 3])
                 vae_output, _ = self.vae.forward(self.obs_hist_buf)
+                ##########################
+                # vae_output就是原文中，history observation经过CENet处理后的z_t
+                ##########################
                 obs, privilege_obs, history_obs, vel_obs, rew, done, extra_info = self.env.step(actions, vae_output)
             else:
                 # No LPF
@@ -609,6 +634,10 @@ class GradNav:
 
 
             # learning rate schedule
+            ##########################
+            # 根据epoch调整学习率
+            # 训练后期，网络参数的更新幅度总体会降低
+            ##########################
             if self.lr_schedule == 'linear':
                 actor_lr = (1e-5 - self.actor_lr) * float(epoch / self.max_epochs) + self.actor_lr
                 for param_group in self.actor_optimizer.param_groups:
@@ -743,6 +772,9 @@ class GradNav:
         ckpt_path = cfg['params']['general']['checkpoint']
         ckpt_dir = os.path.dirname(ckpt_path)
         self.load(cfg['params']['general']['checkpoint'])
+        ##################
+        # yaml中，games_num=1
+        ##################
         self.run(cfg['params']['config']['player']['games_num'])
 
     def save(self, filename = None):

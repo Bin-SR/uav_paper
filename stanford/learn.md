@@ -619,7 +619,7 @@ python examples/train_gradnav.py \
 环境加载3DGS场景，`envs/drone_long_traj.py`中的`get_gs()`来自utils/gs_local.py, 用于渲染，  
 每次无人机位姿发生变化后，通过`self.gs.render(gs_pose)`获得新视角的RGB和Depth  
 
-6. 加载训练好的导航模型  
+6. `algorithms/gradnav.py`中的`play()`的流程，`load`加载训练好的导航模型, 再`evaluate_policy()`  
 ```
 GradNav.play()
     ↓
@@ -643,6 +643,7 @@ GradNav.evaluate_policy()
 | `actions` | 4 | 当前控制指令 |
 | `prev_actions` | 4 | 上一次控制指令 |
 | `latent_vect` | 24 | CENet潜在特征 |  
+在reset()中会计算一次obs(三个obs)  
 
 8. 根据无人机位姿渲染 RGB 和 Depth， 在`envs/drone_long_traj.py`中的`calculateObservations()`
 获取位置与姿态，经过地图原点偏移以及坐标轴变化，得到3DGS模块需要的位姿向量`gs_pose: [Bitch_size, 10]`  
@@ -663,12 +664,50 @@ depth信息的处理，没看懂？？？？从系统架构和源码中看，dep
 VAE Encoder
       ↓
 24维潜在变量 z_t
+```  
+
+11. Actor 输出57维到4维的控制决策并控制无人机    
+在`algorithms/gradnav.py`的`evaluate_policy()`中，`restep()`结束后, 进入actor  
+对actor的输出actions进行低通滤波  
+
+拿到`actions`后, 把`vae_output`(也就是z_t)，二者一同传给`env.step()`  
+在`step()`中，对`actions`进行预处理, 再从先前`reset()`后初始化的`state_joint_q`, `state_joint_qd`,   
+`state_joint_qdd`中获取`pos, quat, lin/ang_vel, lin/ang_acc`等数据  
+**进入动力学计算**： $s_t = f(s_t, a_t)$  
+把无人机状态数据，传给仿真模块`self.quad_dynamics.run_simulation()`, 文件`envs/assets/quadrotor_dynamics_advanced.py`  
+在env的初始化`__init__()`中，实例化了仿真模块`self.quad_dynamics = QuadrotorSimulator`  
+`run_simulation()`返回新的`pos, quat, lin/ang_vel, lin/ang_acc`等数据,更新`state_joint_q`, `state_joint_qd`,`state_joint_qdd`  
+至此完成**动力学计算**  
+
+12. 更新观测、计算奖励和终止条件
+动力学计算结束后，在`step()`中还有最有一个环节：  
 ```
+############################ 
+# 动力学计算结束之后, 计算obs和reward
+############################ 
+self.calculateObservations() # Update obs
+self.calculateReward() # Update reward
+```  
+最终返回新的obs, `obs, privilege_obs, history_obs, vel_obs, rew, done, extra_info = env.step()`  
+| 返回数据 | 作用 |
+|---|---|
+| `obs` | 下一步Actor观测 |
+| `privilege_obs` | 下一步Critic观测 |
+| `history_obs` | 历史观测 |
+| `vel_obs` | 速度观测 |
+| `rew` | 当前奖励 |
+| `done` | 是否完成或终止Episode |
+| `extra_info` | 其他仿真信息 |
 
+终止或者下一控制周期：
+`def evaluate_policy()`中通过`while games_cnt < num_games: `判断  
+其中在`drone_long_traj.yaml`中`num_games=1`  
+如果没有达到终止条件，则应该要回到`5. 加载assets中的数据`, 无人机运动后有了新的RGB 和 Depth, 再重新渲染
 
-
-
-
+```
+TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1 \
+python examples/train_gradnav.py --cfg examples/cfg/gradnav/drone_multi_gate.yaml --logdir examples/logs/DroneMultiGate/gradnav
+```
 
 
 

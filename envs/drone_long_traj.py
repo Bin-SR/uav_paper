@@ -237,11 +237,7 @@ class DroneLongTrajEnv(DFlexEnv):
         self.visual_net = VisualPerceptionNet(visual_feature_size=self.visual_feature_size).to(self.device)
 
         # Set up obs buffer for VAE
-        self.obs_hist_buf = ObsHistBuffer(batch_size=self.num_envs,
-                                          vector_dim=self.num_obs,
-                                          buffer_size=self.num_history,
-                                          device=self.device,
-                                          )
+        self.obs_hist_buf = ObsHistBuffer(batch_size=self.num_envs, vector_dim=self.num_obs, buffer_size=self.num_history, device=self.device)
 
         # Pack hyperparameters for record in wandb
         self.hyper_parameter = {
@@ -425,6 +421,10 @@ class DroneLongTrajEnv(DFlexEnv):
 
         # Core dynamic simulation
         self.time_report.start_timer("dynamic simulation")
+        ############################ 
+        # 动力学模块, s_t = f(s_t, a_t)
+        # 这就是 GRaD-Nav 中无人机真正产生运动的地方
+        ############################
         new_position, new_linear_velocity, new_angular_velocity, new_quaternion, new_linear_acceleration, new_angular_acceleration = \
         self.quad_dynamics.run_simulation(
             position=torso_pos,
@@ -435,12 +435,18 @@ class DroneLongTrajEnv(DFlexEnv):
         )
         self.time_report.end_timer("dynamic simulation")
         if self.no_grad:
+            #################
+            # torch.detach()创建一个‌不参与梯度计算‌的新张量
+            #################
             new_position = new_position.detach()
             new_quaternion = new_quaternion.detach()
             new_linear_velocity = new_linear_velocity.detach()
             new_angular_velocity = new_angular_velocity.detach()
 
         # Update the state variables
+        #############################
+        # 从计算完毕的动力学输出结果中，更新以下这些状态
+        #############################
         self.state_joint_q.view(self.num_envs, -1)[:, 0:3] = new_position
         self.state_joint_q.view(self.num_envs, -1)[:, 3:7] = new_quaternion[:, [1,2,3,0]].clone()
         self.state_joint_qd.view(self.num_envs, -1)[:, 3:6] = new_linear_velocity
@@ -453,6 +459,9 @@ class DroneLongTrajEnv(DFlexEnv):
         self.progress_buf += 1
         self.num_frames += 1
 
+        ############################ 
+        # 动力学计算结束之后, 计算obs和reward
+        ############################ 
         self.calculateObservations() # Update obs
         self.calculateReward() # Update reward
 
