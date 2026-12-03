@@ -1,0 +1,2 @@
+Task: [Task 0] Go straight through the gate then STOP over MONITOR
+Final loss: -5536.54736328125

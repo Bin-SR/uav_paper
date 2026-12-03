@@ -746,8 +746,25 @@ python examples/train_gradnav.py --cfg examples/cfg/gradnav/drone_multi_gate.yam
 ```
 
 
+### 2.3 实验二 GRaD-Nav++  
+由于++使用到了CLIP, 需要从HuggingFace下载对应模型，要解决连接问题：  
+测试: `curl -I --connect-timeout 10 https://huggingface.co`  
+查看代理：`env | grep -i proxy`  
+监听代理端口是否正常：`ss -lntp | grep 7897`  
+再通过代理访问: 
+```
+curl -x http://127.0.0.1:7897 \
+     -I --connect-timeout 10 \
+     https://huggingface.co
+```
+设置代理:
+```
+export http_proxy=http://127.0.0.1:7897
+export https_proxy=http://127.0.0.1:7897
 
-
+export HTTP_PROXY=http://127.0.0.1:7897
+export HTTPS_PROXY=http://127.0.0.1:7897
+```
 
 
 
