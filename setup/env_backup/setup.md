@@ -431,3 +431,22 @@ cp ~/env_backup/setup.md "$B/" # 若本文已放入该目录
 - gsplat：https://github.com/nerfstudio-project/gsplat
 - Nerfstudio：https://github.com/nerfstudio-project/nerfstudio
 - GRaD-Nav：https://github.com/Qianzhong-Chen/grad_nav
+
+
+# 检查  
+## 检查 PyTorch 是否识别 CUDA Toolkit  
+```
+python - <<'PY'
+import torch
+from torch.utils.cpp_extension import CUDA_HOME
+
+print("PyTorch:", torch.__version__)
+print("PyTorch CUDA:", torch.version.cuda)
+print("CUDA_HOME:", CUDA_HOME)
+print("CUDA available:", torch.cuda.is_available())
+PY
+```  
+## 创建 CUDA 扩展测试程序  
+```
+CUDA_VISIBLE_DEVICES=0 MAX_JOBS=4 python test_torch_cuda.py
+```

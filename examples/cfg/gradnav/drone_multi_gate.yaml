@@ -28,7 +28,7 @@ params:
 
   config:
     name: drone_multi_gate
-    map_name: gate_mid # [gate_mid, clutter]
+    map_name: gate_right # [gate_mid, clutter]
     actor_learning_rate: 1e-4 # adam
     critic_learning_rate: 1e-4 # adam
     vae_learning_rate: 5e-4
