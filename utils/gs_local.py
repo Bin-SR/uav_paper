@@ -4,6 +4,9 @@ import os
 from re import T
 import torch
 import numpy as np
+import re
+import tempfile
+import json
 import yaml
 from nerfstudio.cameras.cameras import Cameras, CameraType
 from nerfstudio.utils.eval_utils import eval_setup
@@ -118,6 +121,14 @@ class GS():
         T_c2n_batch = pose2nerf_transform(positions, quaternions, device)  # Shape: (n, 4, 4)
         P_c2n_batch = T_c2n_batch[:, :3, :].float()  # Shape: (n, 3, 4)
 
+        # Convert metric camera poses to the native splatfacto frame.
+        scale = 1.0
+        if hasattr(self, "lab_frame"):
+            rotation, origin, scale = self.lab_frame
+            axes = rotation.T @ P_c2n_batch[:, :, :3] @ self.lab_camera_pitch
+            xyz = P_c2n_batch[:, :, 3] @ rotation / scale + origin
+            P_c2n_batch = torch.cat((axes, xyz.unsqueeze(-1)), dim=2)
+
         # Pre-allocate tensors for batched depth and img outputs
         depth_batch = []
         img_batch = []
@@ -130,7 +141,7 @@ class GS():
             #################
             outputs = self.pipeline.model.get_outputs_for_camera(self.camera_out, obb_box=None)
             img_batch.append(outputs["rgb"])
-            depth_batch.append(outputs["depth"])
+            depth_batch.append(outputs["depth"] * scale)
 
         return torch.stack(depth_batch,dim=0), torch.stack(img_batch,dim=0)
 
@@ -145,6 +156,7 @@ def get_gs(map: str, gs_path, resolution) -> 'GS':
         "gate_right": "sv_917_3_right_nerfstudio",
         "gate_mid": "sv_1007_gate_mid",
         "gate_mid_new": "gate_mid_new",
+        "uav_scene_01": "uav_scene_01",
     }
 
     map_folder = os.path.join(gs_data_root, maps[map])
@@ -157,18 +169,38 @@ def get_gs(map: str, gs_path, resolution) -> 'GS':
     with open(nerf_cfg_path, "r") as f:
         content = f.read()
     content = content.replace("${GS_DATA_DIR}", gs_data_root)
+    # Relocate both PosixPath sequences without changing archived scene configs.
+    content = re.sub(r"(?m)^- /\n(?:- [^\n]+\n)*?- gs_data$", lambda _: "- " + gs_data_root, content)
     if "${" in content:
         raise ValueError("Unresolved environment variable found in config: {}".format(nerf_cfg_path))
-    tmp_cfg_path = os.path.join(workspace_path, "temp_config_resolved.yaml")
-    with open(tmp_cfg_path, "w") as f:
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+        tmp_cfg_path = f.name
         f.write(content)
     main_dir_path = os.getcwd()
     os.chdir(gs_data_root)
-    gs = GS(Path(tmp_cfg_path), res=resolution)
-    os.chdir(main_dir_path)
-    os.remove(tmp_cfg_path)
+    try:
+        # Local splatfacto checkpoint stores NumPy scalars in optimizer state.
+        if hasattr(torch.serialization, "safe_globals"):
+            types = [np.core.multiarray.scalar, np.dtype, type(np.dtype("float64")), type(np.dtype("float32"))]
+            with torch.serialization.safe_globals(types):
+                gs = GS(Path(tmp_cfg_path), res=resolution)
+        else:
+            gs = GS(Path(tmp_cfg_path), res=resolution)
+        if map == "uav_scene_01":
+            frame = json.loads(Path(nerf_cfg_path).with_name("lab_frame.json").read_text())
+            # Approx. +8 deg stock optical axis, pitch down 23 deg for the short lab route.
+            gs.lab_camera_pitch = torch.tensor(
+                R.from_euler("x", -23, degrees=True).as_matrix(), device=gs.device, dtype=torch.float32)
+            gs.lab_frame = (
+                torch.tensor(frame["gs_to_lab_rotation"], device=gs.device, dtype=torch.float32),
+                torch.tensor(frame["origin_gs"], device=gs.device, dtype=torch.float32),
+                frame["meters_per_unit"],
+            )
+        return gs
+    finally:
+        os.chdir(main_dir_path)
+        os.remove(tmp_cfg_path)
 
-    return gs
 
 
 def quaternion_to_rotation_matrix(quaternions: torch.Tensor) -> torch.Tensor:

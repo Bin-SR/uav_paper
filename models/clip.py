@@ -1,3 +1,4 @@
+from pathlib import Path
 import torch
 import torch.nn as nn
 from transformers import CLIPModel, CLIPProcessor
@@ -10,6 +11,10 @@ class VLM(nn.Module):
         self.num_envs = num_envs
         self.device = device
         self.text_alpha = text_alpha
+
+        cached = Path.home() / ".cache" / "grad_nav" / "clip-vit-base-patch16"
+        if model_id == "openai/clip-vit-base-patch16" and (cached / "pytorch_model.bin").is_file():
+            model_id = str(cached)
 
         self.model = CLIPModel.from_pretrained(model_id)
         self.processor = CLIPProcessor.from_pretrained(model_id)

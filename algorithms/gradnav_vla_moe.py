@@ -815,6 +815,7 @@ class GradNav:
             }
         self.hyper_parameter.update(train_parameter)
         wandb.init(
+            mode=os.environ.get("WANDB_MODE", "disabled"),
             # set the wandb project where this run will be logged
             project=f'{self.actor_name}-{self.env.agent_name}-{self.map_name}',
             # track hyperparameters and run metadata
@@ -938,6 +939,10 @@ class GradNav:
             print('iter {}: ep loss {:.2f}, ep discounted loss {:.2f}, vae loss {:.2f}, moe aux loss {:.2f}, ep len {:.1f}, fps total {:.2f}, value loss {:.2f}, grad norm before clip {:.2f}, grad norm after clip {:.2f}'.format(\
                     self.iter_count, mean_policy_loss, mean_policy_discounted_loss, self.vae_loss, self.moe_aux_loss, mean_episode_length, self.steps_num * self.num_envs / (time_end_epoch - time_start_epoch), self.value_loss, self.grad_norm_before_clip, self.grad_norm_after_clip))
 
+            if getattr(self.env, "is_lab", False):
+                lab = self.env.lab
+                print("Lab cumulative successes/episodes (left, middle, right):",
+                      list(zip(lab.completed.tolist(), lab.attempts.tolist())))
             # self.writer.flush()
         
             if self.save_interval > 0 and (self.iter_count % self.save_interval == 0):

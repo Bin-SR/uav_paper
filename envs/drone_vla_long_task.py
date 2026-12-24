@@ -39,6 +39,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from models.clip import VLM
+from envs.lab_task import LabTask
 from models.squeeze_net import VisualPerceptionNet
 
 
@@ -84,8 +85,10 @@ class DroneVLALongTaskEnv(DFlexEnv):
         # setup map
         maps = {
             "gate_mid_new": "gate_mid_new",
+            "uav_scene_01": "uav_scene_01",
         }
         self.map_name = map_name
+        self.is_lab = map_name == "uav_scene_01"
 
         # SysID value
         self.min_mass = 1.0
@@ -95,8 +98,8 @@ class DroneVLALongTaskEnv(DFlexEnv):
         self.obs_noise_level = 0.1
         self.br_delay_factor = 0.8
         self.thrust_delay_factor = 0.7
-        self.start_height = 1.25
-        self.target_height = 1.3
+        self.start_height = 1.0 if self.is_lab else 1.25
+        self.target_height = 1.0 if self.is_lab else 1.3
         self.init_inertia = [0.01, 0.012, 0.025]
         self.init_kp = [1.0, 1.2, 2.5]
         self.init_kd = [0.001, 0.001, 0.002]
@@ -110,7 +113,11 @@ class DroneVLALongTaskEnv(DFlexEnv):
         self.episode_length = episode_length
 
         # navigation parameters
-        if self.map_name == 'gate_mid_new':
+        if self.is_lab:
+            self.lab = LabTask(self.device, self.num_envs, self.dt)
+            target = self.lab.goal.tolist()
+            target_xy = target[:2]
+        elif self.map_name == 'gate_mid_new':
             target = (13.0, -2.0, 1.5) # in map absolute dimension, start with 0
             target_xy = (13.0, -2.0)
         else:
@@ -123,20 +130,28 @@ class DroneVLALongTaskEnv(DFlexEnv):
         self.gs_origin_offset = torch.tensor([[-6.0, -0., -0.05]] * self.num_envs, device=self.device) # (x,y,z); gs dimension for visual info
         self.point_could_origin_offset = torch.tensor([[-6.0, -0., -0.05]] * self.num_envs, device=self.device) # (x,y,z); point cloud dimension for obstacle distance & traj plan
 
+        if self.is_lab:
+            self.gs_origin_offset = self.lab.offset.repeat(self.num_envs, 1)
+            self.point_could_origin_offset = self.gs_origin_offset.clone()
+
         # setup point cloud
         script_dir = Path(__file__).parent
         point_cloud_dir = script_dir / "assets" / "point_cloud"
         ply_file = point_cloud_dir / f"{maps[self.map_name]}.ply"
         self.point_cloud = ObstacleDistanceCalculator(ply_file=ply_file)
         self.traj_planner = TrajectoryPlanner(ply_file=ply_file, 
-                                            safety_distance=0.15, 
+                                            safety_distance=.25 if self.is_lab else .15,
+                                            voxel_size=.05 if self.is_lab else .1,
                                             batch_size=1, 
                                             wp_distance=2.0,
                                             verbose=False)
         
 
         # generate ref_traj
-        if self.map_name == 'gate_mid_new':
+        if self.is_lab:
+            self.wp_num, self.ref_traj_size = 3, 20
+            self.task_table = self.lab.tasks
+        elif self.map_name == 'gate_mid_new':
             traj_start = torch.tensor([[-6.0, 0.0, 1.4]], device=self.device)
             self.wp_num = 3
             self.ref_traj_size = 20
@@ -225,7 +240,7 @@ class DroneVLALongTaskEnv(DFlexEnv):
         for key, value in self.task_table.items():
             reward_wp = value[0]
             traj_wp = reward_wp + self.point_could_origin_offset[0].repeat((reward_wp.shape[0],1))
-            traj_start = torch.tensor([[-6.0, 0, 1.4]], device=self.device)
+            traj_start = self.lab.start[None] if self.is_lab else torch.tensor([[-6.0, 0, 1.4]], device=self.device)
             self.task_table[key].append(torch.tensor(self.traj_planner.plan_trajectories(traj_start, 
                                                                                             [traj_wp], 
                                                                                             des_wp_num=self.ref_traj_size)[0], 
@@ -260,7 +275,7 @@ class DroneVLALongTaskEnv(DFlexEnv):
             self.reward_wp_record.append(torch.zeros(self.num_envs, dtype=torch.bool, device=self.device))
         
         # Reward parameters
-        if self.map_name == 'gate_mid_new':
+        if self.map_name == 'gate_mid_new' or self.is_lab:
             self.up_strength = 0.25
             self.heading_strength = 0.3 # reward yaw motion align with lin_vel
             self.lin_strength = -0.5
@@ -298,6 +313,10 @@ class DroneVLALongTaskEnv(DFlexEnv):
         self.map_y_min = -2.5; self.map_y_max = 2.5
         
 
+        if self.is_lab:
+            self.map_limit_fact = 1.
+            self.map_x_min, self.map_x_max = -.2, 5.55
+            self.map_y_min, self.map_y_max = -2.43, 2.56
         self.nerf_count = 0
         self.nerf_freq = 1 # inference nerf every # steps
         self.depth_list = 0
@@ -431,7 +450,7 @@ class DroneVLALongTaskEnv(DFlexEnv):
         self.y_unit_tensor = tu.to_torch([0, 1, 0], dtype=torch.float, device=self.device, requires_grad=False).repeat((self.num_envs, 1))
         self.z_unit_tensor = tu.to_torch([0, 0, 1], dtype=torch.float, device=self.device, requires_grad=False).repeat((self.num_envs, 1))
 
-        if self.map_name == 'gate_mid_new':
+        if self.map_name == 'gate_mid_new' or self.is_lab:
             self.start_rot = np.array([0., 0., 0., 1.]) # (x,y,z,w)
         else:
             raise ValueError(f"Unknown map name: {self.map_name}")
@@ -467,7 +486,7 @@ class DroneVLALongTaskEnv(DFlexEnv):
         )
         
         # set start pos
-        if self.map_name == 'gate_mid_new':
+        if self.map_name == 'gate_mid_new' or self.is_lab:
             start_pos_x = 0.0; start_pos_y = 0.0
             self.start_body_rate = [0., 0., 0.]
         else:
@@ -608,6 +627,8 @@ class DroneVLALongTaskEnv(DFlexEnv):
                 "vlm_feature_before_reset": self.vlm_feature_before_reset,
                 }
 
+        if self.is_lab:
+            self.extras["lab_success"] = self.lab_success
         if len(env_ids) > 0:
            self.reset(env_ids)
 
@@ -630,6 +651,8 @@ class DroneVLALongTaskEnv(DFlexEnv):
 
         if env_ids is not None:
             num_reset_envs = len(env_ids)
+            if self.is_lab:
+                self.lab.reset(env_ids)
             if not self.visualize and self.domain_randomization:
                 mass_with_noise = torch.rand(num_reset_envs, device=self.device) * self.mass_range + self.min_mass  # Uniform noise between 1.0 to 1.2
                 self.mass[env_ids] = mass_with_noise
@@ -692,7 +715,7 @@ class DroneVLALongTaskEnv(DFlexEnv):
             self.lin_vel_vae[env_ids] = torch.zeros([len(env_ids), 3], device=self.device, dtype = torch.float)
 
             # Reset VLM variables
-            if not self.visualize:
+            if not self.visualize and (not self.is_lab or self.num_envs > 1):
                 task_names = list(self.task_table.keys())
                 task_indices = torch.randint(0, self.task_num, (num_reset_envs,))
                 
@@ -1024,6 +1047,16 @@ class DroneVLALongTaskEnv(DFlexEnv):
         smooth_penalty = torch.sum(torch.square((self.obs_buf[:, 6:9] - 2*self.obs_buf[:, 10:13] + self.prev_prev_actions[:, 0:3])), dim = -1) * self.smooth_penalty
         smooth_penalty += torch.sum(torch.square((self.obs_buf[:, 9] - 2*self.obs_buf[:, 13] + self.prev_prev_actions[:, 3]))) * (2*self.smooth_penalty)
 
+        if self.is_lab:
+            # Do not sum the thrust penalties of independent vehicles.
+            rate, thrust = self.actions[:, :3].clone(), self.actions[:, 3].clone()
+            delta = self.actions - self.prev_actions
+            jerk = delta - (self.prev_actions - self.prev_prev_actions)
+            trim = (self.hover_thrust / self.max_thrust).detach().clone()
+            action_penalty = self.action_penalty * (rate.square().sum(1) + 2 * (thrust - trim).square())
+            action_change_penalty = self.action_change_penalty * (delta.square().sum(1) + delta[:, 3].square())
+            smooth_penalty = self.smooth_penalty * (jerk.square().sum(1) + jerk[:, 3].square())
+
         # State related rewards
         lin_vel_reward = self.lin_strength * torch.sum(torch.square(self.obs_buf[:, 14:17]), dim=-1) 
         velo_rate_penalty = torch.sum(torch.square(self.prev_lin_vel - self.obs_buf[:, 14:17]), dim=-1) * self.lin_vel_rate_penalty
@@ -1069,16 +1102,32 @@ class DroneVLALongTaskEnv(DFlexEnv):
         curr_velo = self.obs_buf[:, 14:17]  # [num_envs, 3]
         curr_velo_norm = curr_velo / torch.clip(torch.norm(curr_velo, dim=1, keepdim=True), min=1e-2)  # [num_envs, 3]
         velo_dist = torch.norm(curr_velo_norm - desire_velo_norm, dim=1)  # [num_envs]
-        target_reward = velo_dist * self.target_factor  # [num_envs]
+        target_reward = velo_dist * self.target_factor
+        if self.is_lab:
+            # Switch from directional guidance to braking at the hover target.
+            target_reward = target_reward * ((drone_pos - drone_target).norm(dim=1) / .6).clamp(max=1)
+            target_z = self.start_height + (self.target[:, 2] - self.start_height) * ((drone_pos[:, 0] - .65) / 1.55).clamp(0, 1)
+            height_penalty = (drone_pos[:, 2] - target_z).square() * self.height_penalty  # [num_envs]
         # Obstacle avoidance reward
         obst_reward = torch.tensor([0.], requires_grad=True, device=self.device)
         self.time_report.start_timer("point cloud collision check")
-        obst_dist = self.point_cloud.compute_nearest_distances(drone_pos, drone_rot[:,[3,0,1,2]])
+        if self.is_lab:
+            # All directions, including the box behind the drone and the chair below.
+            points = self.point_cloud.points
+            with torch.no_grad():
+                nearest = torch.cdist(drone_pos, points).argmin(1)
+            obst_dist = (drone_pos - points[nearest]).norm(dim=1)
+        else:
+            obst_dist = self.point_cloud.compute_nearest_distances(drone_pos, drone_rot[:,[3,0,1,2]])
         self.time_report.end_timer("point cloud collision check")
         # Reward larger distance away from obstacles
         obst_reward = obst_reward + torch.where(obst_dist < self.obst_threshold, obst_dist*self.obstacle_strength, torch.zeros_like(obst_dist))
         obst_reward = obst_reward + torch.where(obst_dist < self.obst_collision_limit, torch.ones_like(obst_dist)*self.collision_penalty, torch.zeros_like(obst_dist))
         
+
+        if self.is_lab:
+            # Penalize small clearance continuously instead of rewarding proximity.
+            obst_reward = -torch.relu(self.obst_threshold - obst_dist) * self.obstacle_strength
 
         self.rew_buf = (
                         survive_reward + 
@@ -1110,12 +1159,19 @@ class DroneVLALongTaskEnv(DFlexEnv):
             (self.privilege_obs_buf[:, 1] < self.map_limit_fact * self.map_y_min) |
             (self.privilege_obs_buf[:, 1] > self.map_limit_fact * self.map_y_max)
         )
+        if self.is_lab:
+            condition_body_rate = self.privilege_obs_buf[:, 13:16].norm(dim=1) > self.body_rate_threshold
         condition_train = self.progress_buf > self.episode_length - 1
         combined_condition = condition_body_rate | condition_train
         if self.early_termination:
             combined_condition = condition_height | combined_condition | condition_out_of_bounds | condition_senity
         
 
+        if self.is_lab:
+            bonus, combined_condition, self.lab_success = self.lab.evaluate(
+                drone_pos, self.privilege_obs_buf[:, 3:6], self.reward_wp_tensor[:, 0, 1],
+                obst_dist, combined_condition)
+            self.rew_buf = self.rew_buf + bonus
         self.reset_buf = torch.where(combined_condition, torch.ones_like(self.reset_buf), self.reset_buf)
 
         if self.visualize:
