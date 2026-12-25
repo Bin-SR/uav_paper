@@ -40,6 +40,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from models.clip import VLM
 from envs.lab_task import LabTask
+from envs.lab_heading import lab_yaw, desired_yaw, yaw_error, damp_drift
 from models.squeeze_net import VisualPerceptionNet
 
 
@@ -89,6 +90,10 @@ class DroneVLALongTaskEnv(DFlexEnv):
         }
         self.map_name = map_name
         self.is_lab = map_name == "uav_scene_01"
+        self.drift_assist = env_hyper.get("LAB_DRIFT_ASSIST", False)
+        self.face_chair = self.is_lab and env_hyper.get("LAB_FACE_CHAIR", False)
+        self.cruise_speed = float(env_hyper.get("LAB_CRUISE_MPS", 0.0))
+        self.speed_assist = env_hyper.get("LAB_SPEED_ASSIST", False)
 
         # SysID value
         self.min_mass = 1.0
@@ -340,6 +345,19 @@ class DroneVLALongTaskEnv(DFlexEnv):
                                           )
 
 
+        self.lab_episodes = None
+        if self.is_lab and "LAB_EPISODES" in env_hyper:
+            from envs.lab_episodes import LabEpisodes
+            self.agent_name = "drone_lab_random"
+            self.lab_episodes = LabEpisodes(self, env_hyper["LAB_EPISODES"], seed)
+
+        self.progress_stats = None
+        if self.lab_episodes is not None and env_hyper.get("LAB_PROGRESS", False):
+            from envs.lab_progress import ProgressStats, language_basis
+            self.agent_name = "drone_lab_progress"
+            self.progress_stats = ProgressStats(self.num_envs, self.device)
+            self.vlm.word_basis = language_basis(self.vlm)
+
         # Original way pack for record
         self.hyper_parameter = {
             "up_strength": self.up_strength,
@@ -567,6 +585,28 @@ class DroneVLALongTaskEnv(DFlexEnv):
         thrust_col = self.thrust_delay_factor*((torch.clip(actions[:, 3:],-1., 1.) + 1) * 0.25) + \
             (1-self.thrust_delay_factor)*prev_thrust # rough simulation of motor delay, thrust range is [0, 0.5]
 
+        if self.is_lab and self.speed_assist and self.cruise_speed > 0:
+            # Soft horizontal speed governor. Correct roll/pitch commands, never scale sim time.
+            vel = self.state_joint_qd[:, 3:5].clone()
+            q = self.state_joint_q[:, 3:7].clone()
+            rot = self.quad_dynamics.quaternion_to_rotation_matrix(q[:, [3, 0, 1, 2]])
+            predicted = vel + .25 * 9.81 * rot[:, :2, 2]
+            speed = predicted.norm(dim=1, keepdim=True).clamp_min(1e-5)
+            excess = predicted * torch.relu(1 - self.cruise_speed / speed)
+            # Simulator uses negative pitch for +X thrust and negative roll for +Y.
+            bx, by = excess.unbind(1)
+            correction = torch.stack((by, bx, torch.zeros_like(bx)), 1)
+            body_rate_cols = (body_rate_cols + .75 * correction).clamp(-.5, .5)
+        if self.face_chair:
+            yaw = lab_yaw(self.state_joint_q[:, 3:7].clone())
+            bearing = desired_yaw(self.lab.goal[:2] - self.state_joint_q[:, :2].clone())
+            yaw_rate = (-2.8 * yaw_error(bearing, yaw)).clamp(-.5, .5)
+            rates = body_rate_cols[:, :2]
+            if self.drift_assist:
+                rates = damp_drift(rates, self.state_joint_q[:, :2].clone(),
+                                   self.state_joint_qd[:, 3:5].clone(), self.state_joint_qdd[:, 3:5].clone(),
+                                   self.lab.goal[:2], self.reward_wp_tensor[:, 0, 1].clone(), self.lab.passed)
+            body_rate_cols = torch.cat((rates, yaw_rate[:, None]), dim=1)
         actions = torch.cat([body_rate_cols, thrust_col], dim=1)
         self.prev_prev_actions = self.prev_actions.clone()
         self.prev_actions = self.actions.clone()
@@ -630,7 +670,10 @@ class DroneVLALongTaskEnv(DFlexEnv):
         if self.is_lab:
             self.extras["lab_success"] = self.lab_success
         if len(env_ids) > 0:
-           self.reset(env_ids)
+            self.reset(env_ids)
+            if self.lab_episodes is not None:
+                obs_hist = obs_hist.clone()
+                obs_hist[env_ids] = 0
 
         # Senity check
         if (torch.isnan(obs_hist).any() | torch.isinf(obs_hist).any()):
@@ -715,7 +758,9 @@ class DroneVLALongTaskEnv(DFlexEnv):
             self.lin_vel_vae[env_ids] = torch.zeros([len(env_ids), 3], device=self.device, dtype = torch.float)
 
             # Reset VLM variables
-            if not self.visualize and (not self.is_lab or self.num_envs > 1):
+            if self.lab_episodes is not None:
+                self.lab_episodes.reset(self, env_ids)
+            elif not self.visualize and (not self.is_lab or self.num_envs > 1):
                 task_names = list(self.task_table.keys())
                 task_indices = torch.randint(0, self.task_num, (num_reset_envs,))
                 
@@ -831,6 +876,8 @@ class DroneVLALongTaskEnv(DFlexEnv):
         if mask.any():
             indices = mask.nonzero(as_tuple=True)[0]
             selected_prompts = [self.task_list[i] for i in indices.tolist()] 
+            if self.lab_episodes is not None and any("[task" in t.lower() for t in selected_prompts):
+                raise ValueError("Numbered lab prompts cannot be sent to CLIP")
             new_vlm_features = self.vlm(rgb_tensor[mask], selected_prompts).detach()
             if not hasattr(self, 'vlm_feature') or self.vlm_feature is None:
                 self.vlm_feature = torch.zeros((batch, new_vlm_features.shape[1]), device=self.device)
@@ -896,6 +943,8 @@ class DroneVLALongTaskEnv(DFlexEnv):
         gs_pos[:, 2] = -gs_pos[:, 2]
         gs_pose = torch.cat([gs_pos, torch.zeros([self.num_envs, 3], device = self.device), torso_quat], dim=-1)
         rpy_data = rpy.clone().detach().cpu().numpy()
+        if self.face_chair and self.visualize:
+            rpy_data[:, 2] = lab_yaw(torso_quat).detach().cpu().numpy()
 
 
         if not self.visualize:
@@ -1037,6 +1086,9 @@ class DroneVLALongTaskEnv(DFlexEnv):
 
         # ## Original way
         survive_reward = self.survive_reward
+        if self.face_chair:
+            bearing = desired_yaw(self.lab.goal[:2] - torso_pos[:, :2])
+            yaw_alignment = (bearing - lab_yaw(self.privilege_obs_buf[:, 9:13])).cos()
         heading_reward = self.heading_strength * yaw_alignment
         
         # Control related rewards
@@ -1106,6 +1158,9 @@ class DroneVLALongTaskEnv(DFlexEnv):
         if self.is_lab:
             # Switch from directional guidance to braking at the hover target.
             target_reward = target_reward * ((drone_pos - drone_target).norm(dim=1) / .6).clamp(max=1)
+            if self.cruise_speed > 0:
+                horizontal_speed = curr_velo[:, :2].norm(dim=1)
+                target_reward = target_reward - 6 * torch.relu(horizontal_speed - self.cruise_speed).square()
             target_z = self.start_height + (self.target[:, 2] - self.start_height) * ((drone_pos[:, 0] - .65) / 1.55).clamp(0, 1)
             height_penalty = (drone_pos[:, 2] - target_z).square() * self.height_penalty  # [num_envs]
         # Obstacle avoidance reward
@@ -1171,8 +1226,28 @@ class DroneVLALongTaskEnv(DFlexEnv):
             bonus, combined_condition, self.lab_success = self.lab.evaluate(
                 drone_pos, self.privilege_obs_buf[:, 3:6], self.reward_wp_tensor[:, 0, 1],
                 obst_dist, combined_condition)
-            self.rew_buf = self.rew_buf + bonus
+            if self.progress_stats is None:
+                self.rew_buf = self.rew_buf + bonus
+            else:
+                from envs.lab_progress import tracking_reward
+                # Reward references are in metres in the lab frame. Never pass them to the actor.
+                self.rew_buf = tracking_reward(
+                    drone_pos, self.privilege_obs_buf[:, 3:6], self.ref_traj_tensor.detach().clone(),
+                    obst_dist, self.lab.passed.clone(), combined_condition, self.lab_success,
+                    self.cruise_speed)
+                self.rew_buf += .12 * height_penalty + .04 * pose_penalty + .02 * action_change_penalty
+                self.progress_stats.update(combined_condition, self.lab_success, self.lab.passed,
+                                           self.reward_wp_tensor[:, 0, 1], drone_pos - drone_target)
         self.reset_buf = torch.where(combined_condition, torch.ones_like(self.reset_buf), self.reset_buf)
+
+        if self.visualize and self.progress_stats is not None and combined_condition.any():
+            self.end_reason = {}
+            for j in self.save_indices:
+                self.end_reason[j] = next((name for name, mask in [
+                    ("nonfinite", condition_senity), ("collision", obst_dist < .20),
+                    ("bounds", condition_out_of_bounds), ("height", (drone_pos[:,2]<.25)|(drone_pos[:,2]>1.8)),
+                    ("body rate", condition_body_rate), ("timeout", condition_train)
+                ] if mask[j]), "wrong passage or overflight")
 
         if self.visualize:
             for i, env_id in enumerate(self.save_indices):
@@ -1182,7 +1257,7 @@ class DroneVLALongTaskEnv(DFlexEnv):
                 if self.done_record[i] == 0:
                     self.reward_record[i] -= self.rew_buf[env_id]
 
-            if self.episode_count == (self.episode_length-1) or combined_condition.any():
+            if combined_condition.any() or (not self.is_lab and self.episode_count == self.episode_length - 1):
                 self.save_recordings_batch()
 
             
@@ -1200,11 +1275,27 @@ class DroneVLALongTaskEnv(DFlexEnv):
             with open(f'{save_path}/task_overview.txt', 'w', encoding='utf-8') as f:
                 f.write(f'Task: {task_name}\n')
                 f.write(f'Final loss: {final_reward}\n')
+                if self.lab_episodes is not None:
+                    f.write(f"Start XYZ and yaw (deg): {self.lab_episodes.starts[map_id].tolist()}\n")
+                    f.write(f"Prompt split: {self.lab_episodes.cfg['eval_split']}\n")
+                if self.is_lab:
+                    speed = np.linalg.norm(np.stack([self.velo_x_record[i], self.velo_y_record[i], self.velo_z_record[i]], axis=1), axis=1)
+                    if self.progress_stats is not None:
+                        reason = "success" if self.lab_success[map_id] else self.end_reason[map_id]
+                        f.write(f"End reason: {reason}\n")
+                    f.write(f'Success: {bool(self.lab_success[map_id])}\n')
+                    f.write(f'Passed lane: {bool(self.lab.passed[map_id])}\n')
+                    f.write(f'Hold steps: {int(self.lab.hold[map_id])}\n')
+                    f.write(f'Peak speed (m/s): {speed.max():.4f}\n')
+                    np.save(f'{save_path}/speed_mps.npy', speed)
 
             # Save raw data
             np.save(f'{save_path}/x.npy', np.array(self.x_record[i], dtype=object), allow_pickle=True)
             np.save(f'{save_path}/y.npy', np.array(self.y_record[i], dtype=object), allow_pickle=True)
             np.save(f'{save_path}/z.npy', np.array(self.z_record[i], dtype=object), allow_pickle=True)
+
+            if self.face_chair:
+                np.save(f'{save_path}/yaw_deg.npy', np.rad2deg(self.yaw_record[i]))
 
             # Z plot
             plt.figure()

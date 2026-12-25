@@ -79,6 +79,11 @@ def get_args(): # TODO: delve into the arguments
         {"name": "--render", "action": "store_true", "default": False,
             "help": "whether generate rendering file."}]
     
+    custom_parameters.extend([
+        {"name": "--lab-task", "type": int, "default": None, "help": "Lab evaluation: 0 left, 1 middle, 2 right"},
+        {"name": "--lab-split", "type": str, "default": None, "help": "Evaluation wording: train or heldout"},
+        {"name": "--lab-fixed-start", "action": "store_true", "default": False, "help": "Use nominal lab pose"},
+    ])
     # parse arguments
     args = parse_arguments(
         description="GradNav",
@@ -92,6 +97,21 @@ if __name__ == '__main__':
     with open(args.cfg, 'r') as f:
         cfg_train = yaml.load(f, Loader=yaml.SafeLoader)
 
+    params = cfg_train["params"]
+    lab = params.get("env_hyper", {}).get("LAB_EPISODES")
+    if args.lab_task is not None or args.lab_split is not None or args.lab_fixed_start:
+        if lab is None or args.train:
+            raise ValueError("Lab evaluation flags require drone_lab_random.yaml and --play")
+        if args.lab_task is not None:
+            if args.lab_task not in range(3):
+                raise ValueError("Expected task 0, 1 or 2")
+            params["config"]["player"]["task"] = args.lab_task
+        if args.lab_split is not None:
+            if args.lab_split not in ("train", "heldout"):
+                raise ValueError("Expected train or heldout")
+            lab["eval_split"] = args.lab_split
+        if args.lab_fixed_start:
+            lab["random_start"] = False
     if args.play or args.test:
         cfg_train["params"]["config"]["num_actors"] = cfg_train["params"]["config"].get("player", {}).get("num_actors", 1)
 

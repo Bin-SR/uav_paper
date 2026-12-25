@@ -1,0 +1,6 @@
+Task: [Task 2] Fly around the right side of both boxes, then hover above the chair.
+Final loss: -5002.48388671875
+Success: True
+Passed lane: True
+Hold steps: 20
+Peak speed (m/s): 1.0895

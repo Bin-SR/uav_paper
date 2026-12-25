@@ -1,0 +1,8 @@
+Task: Fly to the right of both boxes, then hover above the chair.
+Final loss: -5536.7646484375
+Start XYZ and yaw (deg): [-3.0, 0.0, 1.0, 0.0]
+Prompt split: train
+Success: False
+Passed lane: True
+Hold steps: 0
+Peak speed (m/s): 0.5295

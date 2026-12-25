@@ -68,4 +68,8 @@ class VLM(nn.Module):
         fused = torch.cat([image_feat, text_feat], dim=-1)     # [B, 1024]
         final_feat = self.fc(fused)                            # [B, vlm_feature_size]
 
-        return final_feat
+        output = final_feat
+        if hasattr(self, "word_basis"):
+            from envs.lab_progress import enrich_text
+            output = enrich_text(output, inputs["input_ids"], self.word_basis)
+        return output

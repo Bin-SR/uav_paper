@@ -1,0 +1,8 @@
+Task: Keep the chair as your destination. Travel to the left of both boxes and hover directly over it.
+Final loss: -1519.627685546875
+Start XYZ and yaw (deg): [-3.0, 0.0, 1.0, 0.0]
+Prompt split: heldout
+Success: False
+Passed lane: False
+Hold steps: 0
+Peak speed (m/s): 0.3533

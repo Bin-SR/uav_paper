@@ -213,10 +213,22 @@ class GradNav:
         self.vae = VAE(self.num_obs, self.num_history, self.num_latent, kld_weight=self.kl_weight, activation = 'elu', decoder_hidden_dims = self.vae_decoder_dim, encoder_hidden_dims=self.vae_encoder_dim).to(self.device)
         
 
-        if cfg['params']['general']['train']:
-            self.save('init_policy')
 
         # initialize optimizer
+        self.lab_stats = getattr(self.env, "progress_stats", None)
+        self.progress_warmup = cfg["params"]["config"].get("progress_warmup", 300)
+        if self.lab_stats is not None and cfg['params']['general']['train']:
+            # Begin close to nominal hover; tanh(thrust_logit) maps to [0, .5].
+            with torch.no_grad():
+                for expert in self.actor.experts:
+                    head = expert.mu_net[-1]
+                    head.weight.mul_(.03)
+                    head.bias.zero_()
+                    head.bias[3] = math.atanh(4 * self.env.control_base - 1)
+                self.actor.logstd.fill_(-2.5)
+            self.env.lab_episodes.scale = .10
+        if cfg['params']['general']['train']:
+            self.save('init_policy')
         self.actor_optimizer = torch.optim.AdamW(self.actor.parameters(), betas = cfg['params']['config']['betas'], lr = self.actor_lr, weight_decay=5e-3)
         self.critic_optimizer = torch.optim.AdamW(self.critic.parameters(), betas = cfg['params']['config']['betas'], lr = self.critic_lr, weight_decay=5e-3)
         self.vae_optimizer = torch.optim.AdamW(self.vae.parameters(), betas = cfg['params']['config']['betas'], lr = self.vae_lr, weight_decay=1e-2)
@@ -534,6 +546,8 @@ class GradNav:
     def compute_vae_loss(self, obs, vel_obs, history_obs, done):
         vae_loss_dict = self.vae.loss_fn(history_obs.clone().detach(), obs.clone().detach())
         valid = (done == 0).squeeze()
+        if self.lab_stats is not None and not valid.any():
+            return 0., 0., vae_loss_dict["loss"].sum() * 0.
         vae_loss = torch.mean(vae_loss_dict['loss'][valid])
         recons_loss = torch.mean(vae_loss_dict['recons_loss'][valid])
         kld_loss = torch.mean(vae_loss_dict['kld_loss'][valid]) 
@@ -825,6 +839,11 @@ class GradNav:
 
         # main training process
         for epoch in range(self.max_epochs):
+            if self.lab_stats is not None:
+                self.env.lab_episodes.scale = min(1., .1 + .9 * epoch / max(1, self.progress_warmup))
+                if epoch == self.progress_warmup:
+                    # Discard easy starts and partial episodes when ranking full-range runs.
+                    self.lab_stats.begin_full_range()
             time_start_epoch = time.time()
             # Multi gate training process
             if self.multi_map:
@@ -927,7 +946,12 @@ class GradNav:
                 mean_policy_loss = self.episode_loss_meter.get_mean()
                 mean_policy_discounted_loss = self.episode_discounted_loss_meter.get_mean()
 
-                if mean_policy_loss < self.best_policy_loss:
+                if self.lab_stats is not None:
+                    full = self.env.lab_episodes.scale >= 1.
+                    if self.lab_stats.select(full):
+                        print_info(f"Saving best progress policy {self.lab_stats.best}")
+                        self.save()
+                elif mean_policy_loss < self.best_policy_loss:
                     print_info("save best policy with loss {:.2f}".format(mean_policy_loss))
                     self.save()
                     self.best_policy_loss = mean_policy_loss

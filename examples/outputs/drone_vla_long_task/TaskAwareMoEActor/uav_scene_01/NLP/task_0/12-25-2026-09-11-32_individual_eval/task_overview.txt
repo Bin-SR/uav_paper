@@ -1,0 +1,2 @@
+Task: [Task 0] Fly around the left side of both boxes, then hover above the chair.
+Final loss: -9652.5341796875

@@ -1,0 +1,154 @@
+(grad_nav) czy@cwzk-1:~/Bin_SR/uav_paper$ python examples/train_gradnav_vla_moe.py \
+    --cfg examples/cfg/gradnav_vla_moe/drone_lab.yaml \
+    --logdir examples/logs/DroneVLALongTaskEnv/gradnav_MoE
+Gym has been unmaintained since 2022 and does not support NumPy 2.0 amongst other critical functionality.
+Please upgrade to Gymnasium, the maintained drop-in replacement of Gym, or contact the authors of your software and request that they upgrade.
+Users of this version of Gym should be able to simply replace 'import gym' with 'import gymnasium as gym' in the vast majority of cases.
+See the migration guide at https://gymnasium.farama.org/introduction/migration_guide/ for additional information.
+/home/czy/Bin_SR/dependencies/nerfstudio/nerfstudio/field_components/activations.py:32: FutureWarning: `torch.cuda.amp.custom_fwd(args...)` is deprecated. Please use `torch.amp.custom_fwd(args..., device_type='cuda')` instead.
+  @custom_fwd(cast_inputs=torch.float32)
+/home/czy/Bin_SR/dependencies/nerfstudio/nerfstudio/field_components/activations.py:39: FutureWarning: `torch.cuda.amp.custom_bwd(args...)` is deprecated. Please use `torch.amp.custom_bwd(args..., device_type='cuda')` instead.
+  def backward(ctx, g):
+Setting seed: 0
+---------------------------- cuda:0
+/home/czy/miniconda3/envs/grad_nav/lib/python3.10/site-packages/gym/spaces/box.py:127: UserWarning: WARN: Box bound precision lowered by casting to float32
+  logger.warn(f"Box bound precision lowered by casting to {self.dtype}")
+device:  cuda:0
+/tmp/tmp6bp72jxd.yaml
+Loading latest checkpoint from load_dir
+✅ Done loading checkpoint from 
+/home/czy/Bin_SR/uav_paper/envs/assets/gs_data/uav_scene_01/splatfacto/2026-12-24_085322/nerfstudio_models/step-00002999
+9.ckpt
+/home/czy/miniconda3/envs/grad_nav/lib/python3.10/site-packages/torchvision/models/_utils.py:208: UserWarning: The parameter 'pretrained' is deprecated since 0.13 and may be removed in the future, please use 'weights' instead.
+  warnings.warn(
+/home/czy/miniconda3/envs/grad_nav/lib/python3.10/site-packages/torchvision/models/_utils.py:223: UserWarning: Arguments other than a weight enum or `None` for 'weights' are deprecated since 0.13 and may be removed in the future. The current behavior is equivalent to passing `weights=SqueezeNet1_0_Weights.IMAGENET1K_V1`. You can also use `weights=SqueezeNet1_0_Weights.DEFAULT` to get the most up-to-date weights.
+  warnings.warn(msg)
+num_envs =  12
+num_actions =  4
+num_obs =  73
+Sequential(
+  (0): Linear(in_features=86, out_features=512, bias=True)
+...
+)
+/home/czy/Bin_SR/uav_paper/envs/assets/quadrotor_dynamics_advanced.py:132: UserWarning: Using torch.cross without specifying the dim arg is deprecated.
+Please either pass the dim explicitly or simply use torch.linalg.cross.
+The default value of dim will change to agree with that of linalg.cross in a future release. (Triggered internally at /pytorch/aten/src/ATen/native/Cross.cpp:62.)
+  omega_cross = torch.cross(angular_velocity.clone(), torch.bmm(self.I.clone().detach(), angular_velocity.clone().unsqueeze(2)).squeeze(2))
+ save best policy with loss 110.38 0
+iter 1: ep loss 110.38, ep discounted loss 102.12, vae loss 5.74, moe aux loss 0.07, ep len 10.6, fps total 27.00, value loss 4375.19, grad norm before clip 85.58, grad norm after clip 1.00
+Lab cumulative successes/episodes (left, middle, right): [(0, 13), (0, 8), (0, 12)]
+ save best policy with loss 89.56 3
+iter 2: ep loss 89.56, ep discounted loss 82.38, vae loss 3.83, moe aux loss 0.07, ep len 12.7, fps total 30.42, value loss 360.74, grad norm before clip 75.39, grad norm after clip 1.00
+Lab cumulative successes/episodes (left, middle, right): [(0, 18), (0, 11), (0, 14)]
+ save best policy with loss 65.94 98
+iter 3: ep loss 65.94, ep discounted loss 56.96, vae loss 3.39, moe aux loss 0.07, ep len 17.1, fps total 30.72, value loss 1493.10, grad norm before clip 11.79, grad norm after clip 1.00
+Lab cumulative successes/episodes (left, middle, right): [(0, 21), (0, 16), (0, 23)]
+ save best policy with loss 50.90 01
+iter 4: ep loss 50.90, ep discounted loss 42.71, vae loss 2.14, moe aux loss 0.07, ep len 17.7, fps total 28.39, value loss 1024.76, grad norm before clip 20.78, grad norm after clip 1.00
+Lab cumulative successes/episodes (left, middle, right): [(0, 28), (0, 23), (0, 26)]
+ save best policy with loss 40.92 49
+iter 5: ep loss 40.92, ep discounted loss 32.71, vae loss 1.70, moe aux loss 0.07, ep len 18.5, fps total 28.87, value loss 1183.04, grad norm before clip 19.40, grad norm after clip 1.00
+Lab cumulative successes/episodes (left, middle, right): [(0, 31), (0, 34), (0, 31)]
+ save best policy with loss 31.33 9
+iter 6: ep loss 31.33, ep discounted loss 23.73, vae loss 1.29, moe aux loss 0.07, ep len 20.1, fps total 29.89, value loss 938.41, grad norm before clip 23.64, grad norm after clip 1.00
+Lab cumulative successes/episodes (left, middle, right): [(0, 35), (0, 38), (0, 34)]
+ save best policy with loss 23.91 2
+iter 7: ep loss 23.91, ep discounted loss 16.97, vae loss 0.99, moe aux loss 0.07, ep len 21.1, fps total 30.96, value loss 572.85, grad norm before clip 28.57, grad norm after clip 1.00
+Lab cumulative successes/episodes (left, middle, right): [(0, 36), (0, 41), (0, 39)]
+ save best policy with loss 14.95 2
+ ...
+ 
+iter 995: ep loss -6308.29, ep discounted loss -952.62, vae loss 0.15, moe aux loss 0.07, ep len 357.0, fps total 49.92, value loss 12932.46, grad norm before clip 19.87, grad norm after clip 1.00
+Lab cumulative successes/episodes (left, middle, right): [(17, 554), (30, 570), (19, 561)]
+ save best policy with loss -6404.97 
+iter 996: ep loss -6404.97, ep discounted loss -963.01, vae loss 0.15, moe aux loss 0.07, ep len 360.3, fps total 44.64, value loss 18029.59, grad norm before clip 17.96, grad norm after clip 1.00
+Lab cumulative successes/episodes (left, middle, right): [(17, 555), (30, 571), (20, 563)]
+ save best policy with loss -6442.16 
+iter 997: ep loss -6442.16, ep discounted loss -965.44, vae loss 0.15, moe aux loss 0.07, ep len 361.7, fps total 45.22, value loss 4179.79, grad norm before clip 18.37, grad norm after clip 1.00
+Lab cumulative successes/episodes (left, middle, right): [(17, 555), (30, 571), (20, 564)]
+iter 998: ep loss -6442.16, ep discounted loss -965.44, vae loss 0.15, moe aux loss 0.07, ep len 361.7, fps total 48.85, value loss 3826.20, grad norm before clip 17.26, grad norm after clip 1.00
+Lab cumulative successes/episodes (left, middle, right): [(17, 555), (30, 571), (20, 564)]
+iter 999: ep loss -6386.60, ep discounted loss -961.21, vae loss 0.15, moe aux loss 0.07, ep len 359.1, fps total 49.49, value loss 21974.22, grad norm before clip 24.83, grad norm after clip 1.00
+Lab cumulative successes/episodes (left, middle, right): [(17, 555), (30, 571), (20, 565)]
+iter 1000: ep loss -6431.41, ep discounted loss -965.53, vae loss 0.15, moe aux loss 0.07, ep len 360.5, fps total 48.65, value loss 9190.97, grad norm before clip 17.46, grad norm after clip 1.00
+Lab cumulative successes/episodes (left, middle, right): [(17, 555), (30, 572), (20, 565)]
+ ------------Time Report------------ 
+ Time report [algorithm]: 8765.62 seconds 
+ Time report [compute actor loss]: 8344.90 seconds 
+ Time report [forward simulation]: 6434.49 seconds 
+ Time report [backward simulation]: 1902.80 seconds 
+ Time report [prepare critic dataset]: 3.52 seconds 
+ Time report [actor training]: 8416.03 seconds 
+ Time report [critic training]: 335.23 seconds 
+ Time report [VAE training]: 0.00 seconds 
+ ----------------------------------- 
+ ------------Time Report------------ 
+ Time report [dynamic simulation]: 2251.05 seconds 
+ Time report [3D GS inference]: 2726.57 seconds 
+ Time report [point cloud collision check]: 8.02 seconds 
+ Time report [VLM inference]: 0.00 seconds 
+ ----------------------------------- 
+loss = -3668.80, len = 239
+loss = -4828.58, len = 275
+loss = -9768.37, len = 449
+loss = -11022.09, len = 500
+loss = -10303.44, len = 500
+loss = -8755.72, len = 500
+loss = -10733.44, len = 500
+loss = -10128.93, len = 500
+loss = -11225.31, len = 500
+loss = -10642.61, len = 500
+loss = -10408.72, len = 500
+loss = -10235.08, len = 500
+mean episode loss = -9310.091735839844, mean discounted loss = -1262.097412109375, mean episode length = 455.25 
+(grad_nav) czy@cwzk-1:~/Bin_SR/uav_paper$ TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1 python examples/train_gradnav_vla_moe.py --cfg examples/cfg/gradnav_vla_moe/drone_lab.yaml --checkpoint examples/logs/DroneVLALongTaskEnv/gradnav_MoE/uav_scene_01/12-24-2026-17-10-29/best_policy.pt --play --render
+Gym has been unmaintained since 2022 and does not support NumPy 2.0 amongst other critical functionality.
+Please upgrade to Gymnasium, the maintained drop-in replacement of Gym, or contact the authors of your software and request that they upgrade.
+Users of this version of Gym should be able to simply replace 'import gym' with 'import gymnasium as gym' in the vast majority of cases.
+See the migration guide at https://gymnasium.farama.org/introduction/migration_guide/ for additional information.
+/home/czy/Bin_SR/dependencies/nerfstudio/nerfstudio/field_components/activations.py:32: FutureWarning: `torch.cuda.amp.custom_fwd(args...)` is deprecated. Please use `torch.amp.custom_fwd(args..., device_type='cuda')` instead.
+  @custom_fwd(cast_inputs=torch.float32)
+/home/czy/Bin_SR/dependencies/nerfstudio/nerfstudio/field_components/activations.py:39: FutureWarning: `torch.cuda.amp.custom_bwd(args...)` is deprecated. Please use `torch.amp.custom_bwd(args..., device_type='cuda')` instead.
+  def backward(ctx, g):
+Setting seed: 0
+---------------------------- cuda:0
+/home/czy/miniconda3/envs/grad_nav/lib/python3.10/site-packages/gym/spaces/box.py:127: UserWarning: WARN: Box bound precision lowered by casting to float32
+  logger.warn(f"Box bound precision lowered by casting to {self.dtype}")
+device:  cuda:0
+/tmp/tmpr__c51om.yaml
+/home/czy/miniconda3/envs/grad_nav/lib/python3.10/site-packages/torchmetrics/functional/image/lpips.py:332: UserWarning: Environment variable TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD detected, since the`weights_only` argument was not explicitly passed to `torch.load`, forcing weights_only=False.
+  self.load_state_dict(torch.load(model_path, map_location="cpu"), strict=False)
+Loading latest checkpoint from load_dir
+/home/czy/Bin_SR/dependencies/nerfstudio/nerfstudio/utils/eval_utils.py:62: UserWarning: Environment variable TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD detected, since the`weights_only` argument was not explicitly passed to `torch.load`, forcing weights_only=False.
+  loaded_state = torch.load(load_path, map_location="cpu")
+✅ Done loading checkpoint from 
+/home/czy/Bin_SR/uav_paper/envs/assets/gs_data/uav_scene_01/splatfacto/2026-12-24_085322/nerfstudio_models/step-00002999
+9.ckpt
+/home/czy/miniconda3/envs/grad_nav/lib/python3.10/site-packages/torchvision/models/_utils.py:208: UserWarning: The parameter 'pretrained' is deprecated since 0.13 and may be removed in the future, please use 'weights' instead.
+  warnings.warn(
+/home/czy/miniconda3/envs/grad_nav/lib/python3.10/site-packages/torchvision/models/_utils.py:223: UserWarning: Arguments other than a weight enum or `None` for 'weights' are deprecated since 0.13 and may be removed in the future. The current behavior is equivalent to passing `weights=SqueezeNet1_0_Weights.IMAGENET1K_V1`. You can also use `weights=SqueezeNet1_0_Weights.DEFAULT` to get the most up-to-date weights.
+  warnings.warn(msg)
+num_envs =  1
+num_actions =  4
+num_obs =  73
+Sequential(
+  (0): Linear(in_features=86, out_features=512, bias=True)
+ ...
+  (10): Identity()
+)
+examples/logs/DroneVLALongTaskEnv/gradnav_MoE/uav_scene_01/12-24-2026-17-10-29/best_policy.pt
+/home/czy/Bin_SR/uav_paper/algorithms/gradnav_vla_moe.py:1014: UserWarning: Environment variable TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD detected, since the`weights_only` argument was not explicitly passed to `torch.load`, forcing weights_only=False.
+  checkpoint = torch.load(path)
+ all nets have been loaded 
+ actor critic networks recovered from examples/logs/DroneVLALongTaskEnv/gradnav_MoE/uav_scene_01/12-24-2026-17-10-29/best_policy.pt 
+examples/logs/DroneVLALongTaskEnv/gradnav_MoE/uav_scene_01/12-24-2026-17-10-29/best_policy.pt
+ all nets have been loaded 
+/home/czy/Bin_SR/uav_paper/envs/assets/quadrotor_dynamics_advanced.py:132: UserWarning: Using torch.cross without specifying the dim arg is deprecated.
+Please either pass the dim explicitly or simply use torch.linalg.cross.
+The default value of dim will change to agree with that of linalg.cross in a future release. (Triggered internally at /pytorch/aten/src/ATen/native/Cross.cpp:62.)
+  omega_cross = torch.cross(angular_velocity.clone(), torch.bmm(self.I.clone().detach(), angular_velocity.clone().unsqueeze(2)).squeeze(2))
+/home/czy/miniconda3/envs/grad_nav/lib/python3.10/site-packages/torchvision/io/_video_deprecation_warning.py:5: UserWarning: The video decoding and encoding capabilities of torchvision are deprecated from version 0.22 and will be removed in version 0.24. We recommend that you migrate to TorchCodec, where we'll consolidate the future decoding/encoding capabilities of PyTorch: https://github.com/pytorch/torchcodec
+  warnings.warn(
+loss = -9652.53, len = 490
+ mean episode loss = -9652.5341796875, mean discounted loss = -1176.786376953125, mean episode length = 490.0 
+

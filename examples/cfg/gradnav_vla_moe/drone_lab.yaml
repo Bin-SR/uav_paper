@@ -36,6 +36,10 @@ params:
     decoder_units: [32, 64, 128, 256]
 
   env_hyper:
+    LAB_CRUISE_MPS: 0.80
+    LAB_SPEED_ASSIST: true
+    LAB_FACE_CHAIR: true
+    LAB_DRIFT_ASSIST: true
     VLM_FEATURE_SIZE: 512
     SINGLE_VISUAL_INPUT_SIZE: 32
     HISTORY_BUFFER_NUM: 5
@@ -74,7 +78,7 @@ params:
     LPF_val: 0.5
 
     player:
-      task: 0 # 0 left, 1 middle, 2 right; only work when num_actors = 1
+      task: 2 # 0 left, 1 middle, 2 right; only work when num_actors = 1
       determenistic: True
       games_num: 1
       num_actors: 1
